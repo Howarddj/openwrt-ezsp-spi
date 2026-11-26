@@ -1,8 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ezsp-spi <ezsp-spi@localhost>
+Date: Thu, 26 Nov 2026 19:00:13 +0000
+Subject: [PATCH] ipq40xx: whw03: free the Zigbee NCP GPIOs for ezsp-spi
+
+The EM3581 Zigbee NCP is driven from userspace over spidev by ezsp-spi.
+An EZSP-SPI transaction must hold nSSEL asserted from the command until
+the 0xA7 frame terminator and release it exactly there, which a kernel
+chip select cannot express, so drop cs-gpios and leave the line to the
+host. Also release the gpio29/gpio50 hogs so nSSEL_INT and nHOST_INT
+are usable, and keep gpio29 hogged on the V1 where it is an eMMC line.
+
+On the V1 the chip select is gpio56 (upstream a1ee4ad39); mux it as a
+GPIO but leave it to userspace as on the V2.
+
+From https://github.com/Nico1320/openwrt-ezsp-spi
+---
+ .../arm/boot/dts/qcom/qcom-ipq4019-whw03.dts  | 31 ++++++++++++++++
+ .../arm/boot/dts/qcom/qcom-ipq4019-whw03.dtsi | 35 +++++++++++--------
+ 2 files changed, 51 insertions(+), 15 deletions(-)
+
 diff --git a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dts b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dts
-index 6d856226f4..ab91536685 100644
+index 6d85622..99ec836 100644
 --- a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dts
 +++ b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dts
-@@ -132,3 +132,22 @@
+@@ -33,6 +33,18 @@
+ 	};
+ };
+ 
++/*
++ * The V1 routes the EM3581 chip select to gpio56, not gpio45 as on the V2
++ * (upstream a1ee4ad39, tested on a V1). As on the V2 it is left to userspace,
++ * not declared as cs-gpios: ezsp-spi drives it so a transaction ends exactly
++ * on the 0xA7 frame terminator. See the shared .dtsi.
++ */
++&spi_1_pins {
++	mux-2 {
++		pins = "gpio56", "gpio49";
++	};
++};
++
+ &mdio {
+ 	status = "okay";
+ 	pinctrl-0 = <&mdio_pins>;
+@@ -132,3 +144,22 @@
  		nvmem-cell-names = "pre-calibration", "mac-address";
  	};
  };
@@ -10,8 +50,8 @@ index 6d856226f4..ab91536685 100644
 +/*
 + * gpio29 is wired to the eMMC on this revision, not to the Zigbee NCP -- the
 + * vendor binary's pin table calls it "nCS", but the NCP's chip select is
-+ * gpio45. Hold it so nothing can drive it as a chip select and take the rootfs
-+ * with it.
++ * gpio56 on this revision (see above). Hold it so nothing can drive it as a
++ * chip select and take the rootfs with it.
 + *
 + * The V2 has NAND instead and does not need it held; leaving it free there is
 + * what lets the vendor NCP flasher drive it. Verified booting and meshing on a
@@ -26,7 +66,7 @@ index 6d856226f4..ab91536685 100644
 +	};
 +};
 diff --git a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dtsi b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dtsi
-index d693d17d84..e556b1f180 100644
+index d693d17..e556b1f 100644
 --- a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dtsi
 +++ b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03.dtsi
 @@ -74,6 +74,18 @@
