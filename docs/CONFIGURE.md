@@ -79,7 +79,8 @@ you know otherwise.
 | `reset` | 49 | 49 |
 | `wake` | 31 | 55 |
 | `hostint` | 50 | 50 |
-| `nssel_int` | 29 | 56 |
+| `nssel_int` | 29 | none |
+| chip select | 45 | 56 |
 
 ## Other options
 

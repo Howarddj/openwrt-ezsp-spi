@@ -6,8 +6,12 @@
 // Pin map differs by revision; gpio29 is the eMMC's on the V1.
 //
 //            nRESET  nWAKE  nHOST_INT  nSSEL_INT  nSSEL
-//   V1         49      55       50        56       45
+//   V1         49      55       50        --       56
 //   V2         49      31       50        29       45
+//
+// The V1 chip select is gpio56 (OpenWrt a1ee4ad39, tested on a V1 over
+// spidev). The vendor binary's table had gpio56 as nSSEL_INT and gpio45 as
+// nSSEL; no V1 nSSEL_INT line is known, so 0 here means "none, leave it".
 // Boards carrying an EM35x NCP on SPI. Adding one is a data change.
 //
 // forbid/forbid_why guard a line that is something else entirely on that
@@ -17,7 +21,7 @@ const struct board boards[] = {
 	{ "whw03v2", "Linksys Velop WHW03 V2",
 	  49, 31, 50, 29, 45, 0, NULL },
 	{ "whw03",   "Linksys Velop WHW03 V1",
-	  49, 55, 50, 56, 45, 29, "an eMMC line on this board" },
+	  49, 55, 50, 0, 56, 29, "an eMMC line on this board" },
 	{ NULL, NULL, 0, 0, 0, 0, 0, 0, NULL },
 };
 
@@ -71,7 +75,11 @@ void pins_open(struct pins *p)
 	p->reset = gpio_request_output(cfg.gpiochip, cfg.reset_line, 1, "ezsp-nreset");
 	p->wake  = gpio_request_output(cfg.gpiochip, cfg.wake_line, 1, "ezsp-nwake");
 
-	if (!strcmp(cfg.nssel_int_mode, "input")) {
+	if (cfg.nssel_int_line == 0) {
+		p->nssel_int = -1;
+		if (!cfg.quiet)
+			printf("  nSSEL_INT not wired on this board\n");
+	} else if (!strcmp(cfg.nssel_int_mode, "input")) {
 		p->nssel_int = -1;
 		if (!cfg.quiet)
 			printf("  nSSEL_INT gpio%u left alone\n",

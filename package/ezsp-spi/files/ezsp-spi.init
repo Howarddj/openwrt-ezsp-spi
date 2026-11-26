@@ -57,8 +57,9 @@ start_service() {
 	}
 
 	# A line exported through legacy sysfs blocks the gpio chardev. The
-	# vendor zbshim.sh setup on the WHW03 leaves these behind.
-	for g in 541 543 561 562; do
+	# vendor zbshim.sh setup on the WHW03 leaves these behind (567/568 are
+	# the V1's nWAKE and chip select).
+	for g in 541 543 561 562 567 568; do
 		echo $g > /sys/class/gpio/unexport 2>/dev/null
 	done
 

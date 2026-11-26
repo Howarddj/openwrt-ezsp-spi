@@ -44,8 +44,8 @@ struct cfg cfg = {
 	.reset_line	= 49,	// nRESET   (sysfs 561)
 	.wake_line	= 31,	// nWAKE    (sysfs 543)
 	.int_line	= 50,	// nHOST_INT per the vendor binary
-	.nssel_int_line	= 29,	// nSSEL_INT on the V2; gpio56 on the V1
-	.cs_line	= 45,	// spiCS -- driven here, not by the kernel
+	.nssel_int_line	= 29,	// nSSEL_INT on the V2; none on the V1
+	.cs_line	= 45,	// spiCS (gpio56 on the V1) -- driven here, not by the kernel
 	// Driven with nSSEL, as AN711 requires. See DESIGN.md.
 	.nssel_int_mode	= "follow",
 	// Commands that touch the radio (joinNetwork, startScan) take far

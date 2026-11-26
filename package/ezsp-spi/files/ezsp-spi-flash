@@ -138,7 +138,8 @@ case "$BOARD" in
 	;;
 esac
 echo "==> board $BOARD (hardware revision $HW): nWAKE=$WAKE nCS=$NCS"
-[ "$HW" = 1 ] && echo "    note: the V1 pin map comes from the vendor binary and is UNTESTED"
+[ "$HW" = 1 ] && echo "    note: flashing on the V1 is UNTESTED -- its NCP chip select is gpio56,
+                and this pin map comes from the vendor binary"
 
 printf '#!/bin/sh\n[ "$2" = "device::hw_revision" ] && echo %s\nexit 0\n' "$HW" > sbin/syscfg
 chmod +x sbin/syscfg

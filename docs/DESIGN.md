@@ -2,9 +2,13 @@
 
 ## nSSEL_INT
 
-gpio29 on the V2, gpio56 on the V1. Autodetected from `/tmp/sysinfo/board_name`.
+gpio29 on the V2. No V1 line is known, so it is left alone there. Autodetected
+from `/tmp/sysinfo/board_name`.
 
-Not a second chip select — the SPI chip select is gpio45. AN711 requires
+Not a second chip select — the SPI chip select is gpio45 on the V2 and gpio56
+on the V1. The V1 values come from OpenWrt commit a1ee4ad39, tested on a V1;
+the vendor binary's table had gpio56 as nSSEL_INT and gpio45 as chip select,
+which that test contradicts. AN711 requires
 `nSSEL_INT` to be tied to nSSEL: it carries the same signal on a second,
 interrupt-capable pin, because the SPI peripheral's own `nSSEL` cannot raise an
 interrupt while the part is asleep. Most designs strap the two together on the
@@ -25,8 +29,8 @@ the NCP report every following transaction as aborted (`0x02`), one transaction
 late.
 
 The kernel cannot express "hold chip select across several ioctls and release on
-a byte value", so the device tree drops `cs-gpios` and the host drives gpio45
-itself. Where a device tree still declares `cs-gpios`, the `cs_change` path is
+a byte value", so the device tree drops `cs-gpios` and the host drives the chip
+select itself (gpio45 on the V2, gpio56 on the V1). Where a device tree still declares `cs-gpios`, the `cs_change` path is
 used instead.
 
 ## The ASH bridge
