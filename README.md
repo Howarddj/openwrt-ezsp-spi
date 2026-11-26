@@ -17,14 +17,23 @@ Prior to this the radio had never been used outside Linksys' own firmware.
 | Router mode | working, in production |
 | Coordinator via ZHA | verified on hardware |
 | WHW03 V2 | tested |
-| WHW03 V1 | untested — pin map is autodetected but no unit has run it |
+| WHW03 V1 | untested — pin map is autodetected but no unit has run it; chip select is gpio56 (see below) |
 
-Built against OpenWrt 25.12, target `ipq40xx/generic`, kernel 6.12,
-EmberZNet 6.7.8 / EZSP v8.
+Built against two OpenWrt trees, target `ipq40xx/generic`, EmberZNet 6.7.8 /
+EZSP v8:
+
+| OpenWrt | kernel | patch |
+|---|---|---|
+| 25.12.6 (stable) | 6.12 | [`patches/openwrt-25.12/`](patches/openwrt-25.12/) |
+| `main` (snapshot) | 6.18 | [`patches/main/`](patches/main/) |
 
 ## Images
 
-Prebuilt in [`images/`](images/).
+Prebuilt on the [Releases](../../releases) page, built by GitHub Actions
+([`.github/workflows/build.yml`](.github/workflows/build.yml)) from a clean
+OpenWrt tree. The stable release is marked latest; snapshot releases track
+OpenWrt `main` and are marked pre-release. To rebuild, run **Build firmware**
+from the Actions tab.
 
 | file | device |
 |---|---|
@@ -33,7 +42,8 @@ Prebuilt in [`images/`](images/).
 | `…linksys_whw03v2-squashfs-sysupgrade.bin` | V2, upgrade from OpenWrt |
 | `…linksys_whw03v2-squashfs-factory.bin` | V2, first install from stock |
 
-`.manifest` files list the exact package versions in each image.
+`.manifest` files list the exact package versions in each image, and
+`sha256sums` covers every file.
 
 The V1 images are **untested** — built from the same tree, never run on
 hardware.
@@ -43,8 +53,9 @@ hardware.
 ```
 package/ezsp-spi/            daemon and CLI
 package/luci-app-ezsp-spi/   LuCI pages under Services -> Zigbee
-patches/                     device tree patch (required)
-images/                      prebuilt firmware
+patches/openwrt-25.12/       device tree patch for 25.12 (required)
+patches/main/                device tree patch for main (required)
+.github/workflows/           firmware build and release
 tools/                       ASH smoke test, vendor blob helpers
 docs/                        build, NCP firmware, configure, Home Assistant
 ```
@@ -53,7 +64,7 @@ docs/                        build, NCP firmware, configure, Home Assistant
 
 ```sh
 git clone https://github.com/Nico1320/openwrt-ezsp-spi.git
-git clone https://git.openwrt.org/openwrt/openwrt.git -b openwrt-25.12
+git clone https://git.openwrt.org/openwrt/openwrt.git -b v25.12.6   # or: main
 cd openwrt
 ```
 
@@ -67,23 +78,29 @@ revisions differ:
 | V1 | stays hogged | it is an eMMC line there |
 | V2 | freed | it is `nSSEL_INT`, and NCP flashing needs it |
 
+The NCP chip select is not declared as `cs-gpios` on either revision, because
+ezsp-spi drives it. It is gpio45 on the V2 and gpio56 on the V1. The V1 line
+comes from OpenWrt commit `a1ee4ad39`, which was tested on a V1 and is only in
+`main`. The 25.12 patch backports its pinmux, and the `main` patch drops the
+`cs-gpios` it adds.
+
+Use the patch for your branch: `openwrt-25.12` (25.12.x tags and the branch)
+or `main`. The DTS files moved to `target/linux/ipq40xx/dts/` on `main`.
+
 From the **root of the OpenWrt tree**, not from `target/`. Check before
 applying:
 
 ```sh
-git apply --check ../openwrt-ezsp-spi/patches/0001-*.patch
-git apply         ../openwrt-ezsp-spi/patches/0001-*.patch
+P=../openwrt-ezsp-spi/patches/openwrt-25.12    # or patches/main
+git apply --check $P/0001-*.patch
+git apply         $P/0001-*.patch
 ```
 
 Without git, or on a tarball:
 
 ```sh
-patch -p1 < ../openwrt-ezsp-spi/patches/0001-*.patch
+patch -p1 < $P/0001-*.patch
 ```
-
-The patch is against `openwrt-25.12`. On a different branch the DTS paths may
-have moved — on `main` they are in `target/linux/ipq40xx/dts/` — and it will
-need rebasing.
 
 ### Feeds
 

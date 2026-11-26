@@ -1,7 +1,11 @@
 # Building
 
-OpenWrt 25.12 (`openwrt-25.12` branch), target `ipq40xx/generic`, profile
-`DEVICE_linksys_whw03v2`.
+OpenWrt 25.12.6 (or `main`), target `ipq40xx/generic`, profile
+`DEVICE_linksys_whw03v2`. Apply the device tree patch for your branch first;
+see the README.
+
+The release images are built by `.github/workflows/build.yml` with exactly the
+steps below, so that file is a working reference.
 
 ## Build host prerequisites
 
@@ -24,15 +28,17 @@ only by case.
 
 ## Feeds
 
+Add this repo's `package/` as a feed (absolute path), then update:
+
 ```sh
 cd openwrt
+echo "src-link ezsp $(pwd)/../openwrt-ezsp-spi/package" >> feeds.conf.default
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 ```
 
-`feeds.conf.default` carries two `src-link` lines pointing at the local
-`feed-zigbee` and `feed-bluetooth` directories. They use absolute paths — if
-you move the tree, rewrite them, then regenerate:
+`src-link` paths are absolute — if you move the tree, rewrite them, then
+regenerate:
 
 ```sh
 rm -rf feeds package/feeds tmp
@@ -85,7 +91,7 @@ To rebuild just the Zigbee packages against an existing tree:
 
 ```sh
 make package/ezsp-spi/{clean,compile} package/luci-app-ezsp-spi/{clean,compile} -j8
-ls bin/packages/*/zigbee/*.apk
+ls bin/packages/*/ezsp/*.apk
 ```
 
 If a parallel build fails without printing a compiler diagnostic, rerun it

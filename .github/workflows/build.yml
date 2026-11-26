@@ -1,0 +1,226 @@
+name: Build firmware
+
+# Builds Linksys WHW03 V1 and V2 images with ezsp-spi + LuCI from a clean
+# OpenWrt tree, with the device tree patch from patches/<branch>/ applied.
+#
+#   stable    the OpenWrt release tag in STABLE_REF (patches/openwrt-25.12)
+#   snapshot  OpenWrt main, kernel 6.18             (patches/main)
+#
+# Run it from the Actions tab. With "publish" ticked, each branch's images are
+# attached to a GitHub release; otherwise they are only kept as run artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      which:
+        description: Which OpenWrt to build
+        type: choice
+        options: [both, stable, snapshot]
+        default: both
+      stable_ref:
+        description: OpenWrt tag for the stable build
+        default: v25.12.6
+      publish:
+        description: Publish GitHub releases
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stable
+            patches: openwrt-25.12
+          - name: snapshot
+            ref: main
+            patches: main
+    steps:
+      - name: Skip?
+        id: skip
+        run: |
+          w='${{ inputs.which }}'
+          if [ "$w" != both ] && [ "$w" != '${{ matrix.name }}' ]; then
+            echo skip=1 >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space
+        if: ${{ !steps.skip.outputs.skip }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
+
+      - name: Install build prerequisites
+        if: ${{ !steps.skip.outputs.skip }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            libelf-dev python3-setuptools python3-dev python3-pyelftools rsync \
+            swig unzip zlib1g-dev file wget time xsltproc zstd \
+            device-tree-compiler
+
+      - name: Check out ezsp-spi
+        if: ${{ !steps.skip.outputs.skip }}
+        uses: actions/checkout@v4
+        with:
+          path: ezsp
+
+      - name: Check out OpenWrt
+        if: ${{ !steps.skip.outputs.skip }}
+        run: |
+          ref='${{ matrix.ref || inputs.stable_ref }}'
+          git clone --depth 1 -b "$ref" https://github.com/openwrt/openwrt.git openwrt
+          cd openwrt
+          echo "OPENWRT_REF=$ref" >> "$GITHUB_ENV"
+          echo "OPENWRT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          git log -1 --format='OpenWrt %h %cd %s'
+
+      - name: Apply device tree patch
+        if: ${{ !steps.skip.outputs.skip }}
+        working-directory: openwrt
+        run: |
+          for p in ../ezsp/patches/${{ matrix.patches }}/*.patch; do
+            echo "applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          git status --short
+
+      - name: Feeds
+        if: ${{ !steps.skip.outputs.skip }}
+        working-directory: openwrt
+        run: |
+          echo "src-link ezsp $GITHUB_WORKSPACE/ezsp/package" >> feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Cache downloads
+        if: ${{ !steps.skip.outputs.skip }}
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: dl-${{ matrix.name }}-${{ env.OPENWRT_SHA }}
+          restore-keys: dl-${{ matrix.name }}-
+
+      - name: Build
+        if: ${{ !steps.skip.outputs.skip }}
+        working-directory: openwrt
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          # V2 first: it is the tested revision, and the V1 pass reuses the
+          # toolchain, kernel and packages it leaves behind.
+          for dev in linksys_whw03v2 linksys_whw03; do
+            echo "::group::configure $dev"
+            cat > .config <<EOF
+          CONFIG_TARGET_ipq40xx=y
+          CONFIG_TARGET_ipq40xx_generic=y
+          CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y
+          CONFIG_PACKAGE_kmod-ath10k=y
+          # CONFIG_PACKAGE_kmod-ath10k-ct is not set
+          CONFIG_PACKAGE_ath10k-firmware-qca4019=y
+          # CONFIG_PACKAGE_ath10k-firmware-qca4019-ct is not set
+          CONFIG_PACKAGE_ath10k-firmware-qca9888=y
+          # CONFIG_PACKAGE_ath10k-firmware-qca9888-ct is not set
+          CONFIG_PACKAGE_wpad-openssl=y
+          # CONFIG_PACKAGE_wpad-basic-mbedtls is not set
+          CONFIG_PACKAGE_ezsp-spi=y
+          CONFIG_PACKAGE_luci-app-ezsp-spi=y
+          CONFIG_PACKAGE_kmod-spi-dev=y
+          CONFIG_PACKAGE_luci=y
+          EOF
+            sed -i 's/^ *//' .config
+            make defconfig
+            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci; do
+              grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::$p not selected for $dev"; exit 1; }
+            done
+            grep -q "^CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y" .config
+            echo "::endgroup::"
+
+            echo "::group::download"
+            make -j8 download || make -j1 download V=s
+            echo "::endgroup::"
+
+            echo "::group::build $dev"
+            make -j$(($(nproc) + 1)) || make -j1 V=s
+            echo "::endgroup::"
+
+            cp bin/targets/ipq40xx/generic/*"$dev"-squashfs-*.bin \
+               bin/targets/ipq40xx/generic/*"$dev".manifest "$GITHUB_WORKSPACE/out/"
+          done
+          find bin/packages \( -name 'ezsp-spi*' -o -name 'luci-app-ezsp-spi*' \) \
+            -exec cp -t "$GITHUB_WORKSPACE/out/" {} +
+          cp .config "$GITHUB_WORKSPACE/out/config-${{ matrix.name }}.txt"
+
+      - name: Check images
+        if: ${{ !steps.skip.outputs.skip }}
+        working-directory: out
+        run: |
+          for dev in linksys_whw03 linksys_whw03v2; do
+            for k in sysupgrade factory; do
+              ls ./*"$dev"-squashfs-$k.bin >/dev/null || { echo "::error::missing $dev $k"; exit 1; }
+            done
+            m=$(ls ./*"$dev".manifest)
+            grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|kernel) ' "$m"
+            grep -q '^ezsp-spi ' "$m" && grep -q '^luci-app-ezsp-spi ' "$m"
+          done
+          sha256sum -- * > ../sha256sums && mv ../sha256sums .
+          ls -l
+
+      - name: Upload artifact
+        if: ${{ !steps.skip.outputs.skip }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: whw03-${{ matrix.name }}
+          path: out/*
+
+      - name: Publish release
+        if: ${{ !steps.skip.outputs.skip && inputs.publish }}
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          date=$(date -u +%Y%m%d)
+          kernel=$(sed -n 's/^kernel - \([0-9.]*\).*/\1/p' ./*linksys_whw03v2.manifest)
+          ezsp=$(sed -n 's/^ezsp-spi - //p' ./*linksys_whw03v2.manifest)
+          if [ '${{ matrix.name }}' = stable ]; then
+            tag="openwrt-${OPENWRT_REF#v}-ezsp-$date"
+            title="OpenWrt ${OPENWRT_REF#v} + ezsp-spi $ezsp ($date)"
+            flags="--latest"
+          else
+            tag="snapshot-$date-$OPENWRT_SHA"
+            title="OpenWrt snapshot $OPENWRT_SHA + ezsp-spi $ezsp ($date)"
+            flags="--prerelease --latest=false"
+          fi
+          cat > ../notes.md <<EOF
+          Built by GitHub Actions from OpenWrt \`$OPENWRT_REF\` (\`$OPENWRT_SHA\`),
+          target \`ipq40xx/generic\`, kernel $kernel, ezsp-spi $ezsp, with
+          \`patches/${{ matrix.patches }}\` applied, from ezsp-spi commit
+          \`${GITHUB_SHA::7}\`.
+
+          | file | device |
+          |---|---|
+          | \`…linksys_whw03v2-squashfs-sysupgrade.bin\` | V2, upgrade from OpenWrt |
+          | \`…linksys_whw03v2-squashfs-factory.bin\` | V2, first install from stock |
+          | \`…linksys_whw03-squashfs-sysupgrade.bin\` | V1, upgrade from OpenWrt |
+          | \`…linksys_whw03-squashfs-factory.bin\` | V1, first install from stock |
+
+          V1 images are **untested** on hardware. \`.manifest\` files list the
+          package versions in each image; \`sha256sums\` covers every file.
+          EOF
+          sed -i 's/^ *//' ../notes.md
+          [ '${{ matrix.name }}' = stable ] || printf '\nSnapshot builds track OpenWrt main and are not a stable release.\n' >> ../notes.md
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          # shellcheck disable=SC2086 # $flags is a list of options
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$title" --notes-file ../notes.md $flags ./*
