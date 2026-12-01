@@ -137,10 +137,12 @@ jobs:
           CONFIG_PACKAGE_luci-app-ezsp-spi=y
           CONFIG_PACKAGE_kmod-spi-dev=y
           CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_rgbled=y
+          CONFIG_PACKAGE_luci-app-rgbled=y
           EOF
             sed -i 's/^ *//' .config
             make defconfig
-            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci; do
+            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds; do
               grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::$p not selected for $dev"; exit 1; }
             done
             grep -q "^CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y" .config
@@ -157,7 +159,8 @@ jobs:
             cp bin/targets/ipq40xx/generic/*"$dev"-squashfs-*.bin \
                bin/targets/ipq40xx/generic/*"$dev".manifest "$GITHUB_WORKSPACE/out/"
           done
-          find bin/packages \( -name 'ezsp-spi*' -o -name 'luci-app-ezsp-spi*' \) \
+          find bin/packages \( -name 'ezsp-spi*' -o -name 'luci-app-ezsp-spi*' \
+            -o -name 'rgbled*' -o -name 'luci-app-rgbled*' \) \
             -exec cp -t "$GITHUB_WORKSPACE/out/" {} +
           cp .config "$GITHUB_WORKSPACE/out/config-${{ matrix.name }}.txt"
 
@@ -170,8 +173,10 @@ jobs:
               ls ./*"$dev"-squashfs-$k.bin >/dev/null || { echo "::error::missing $dev $k"; exit 1; }
             done
             m=$(ls ./*"$dev".manifest)
-            grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|kernel) ' "$m"
-            grep -q '^ezsp-spi ' "$m" && grep -q '^luci-app-ezsp-spi ' "$m"
+            grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|rgbled|luci-app-rgbled|kmod-leds-uleds|kernel) ' "$m"
+            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds; do
+              grep -q "^$p " "$m" || { echo "::error::$p missing from $m"; exit 1; }
+            done
           done
           sha256sum -- * > ../sha256sums && mv ../sha256sums .
           ls -l
@@ -214,6 +219,9 @@ jobs:
           | \`…linksys_whw03v2-squashfs-factory.bin\` | V2, first install from stock |
           | \`…linksys_whw03-squashfs-sysupgrade.bin\` | V1, upgrade from OpenWrt |
           | \`…linksys_whw03-squashfs-factory.bin\` | V1, first install from stock |
+
+          Includes rgbled: the light's stock colours (purple, yellow, white…) as
+          LEDs in System > LED Configuration; palette in System > LED Colours.
 
           V1 images are **untested** on hardware. \`.manifest\` files list the
           package versions in each image; \`sha256sums\` covers every file.

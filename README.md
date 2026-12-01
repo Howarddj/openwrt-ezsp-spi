@@ -53,6 +53,8 @@ hardware.
 ```
 package/ezsp-spi/            daemon and CLI
 package/luci-app-ezsp-spi/   LuCI pages under Services -> Zigbee
+package/rgbled/               colour LEDs for the RGB light
+package/luci-app-rgbled/     LuCI page under System -> LED Colours
 patches/openwrt-25.12/       device tree patch for 25.12 (required)
 patches/main/                device tree patch for main (required)
 .github/workflows/           firmware build and release
@@ -112,6 +114,39 @@ echo "src-link ezsp $(pwd)/../openwrt-ezsp-spi/package" >> feeds.conf.default
 `src-link` needs an **absolute** path.
 
 See [docs/BUILD.md](docs/BUILD.md) for prerequisites and known build issues.
+
+## Light colours
+
+The light on top is one RGB LED, driven by a PCA9633 that Linux exposes as
+three LEDs: `red:indicator`, `green:indicator` and `blue:indicator`. Stock
+firmware mixes them into blue, purple, red, yellow and white; OpenWrt's LED
+settings can only drive one channel at a time.
+
+`rgbled` adds each colour as its own LED -- `velop:blue`, `velop:purple`,
+`velop:yellow`, `velop:white` and more -- using the kernel's userspace LED
+driver. They appear in **System -> LED Configuration** like any other LED and
+take any trigger: timer to flash, heartbeat to pulse, netdev for traffic.
+The daemon mixes whatever is lit onto the real channels.
+
+- **Palette:** **System -> LED Colours** has a colour picker per colour and
+  lets you add your own. Changes apply live, and LED settings on colours that
+  keep their name survive. The stock mixes are approximate, so tune by eye.
+- **Mixing:** colours lit at the same time add together, so `velop:red` on
+  plus `velop:blue` flashing gives red with purple flashes.
+- **Ownership:** the channels are only taken over while a colour LED is in
+  use (a trigger other than `none`). Until then OpenWrt's own boot and status
+  lights work as before. Don't also configure the raw `red/green/blue:indicator`
+  LEDs while a colour LED is in use -- the mix overwrites them.
+
+Stock-style examples, in System -> LED Configuration:
+
+| Look | LED | Trigger |
+|---|---|---|
+| solid blue (online) | `velop:blue` | default-on |
+| flashing blue (starting) | `velop:blue` | timer, 500/500 ms |
+| pulsing purple | `velop:purple` | heartbeat |
+| blue while the WAN cable is up | `velop:blue` | netdev `wan`, *link* |
+| yellow traffic blink | `velop:yellow` | netdev `phy1-ap0`, tx/rx |
 
 ## Home Assistant, not zigbee2mqtt
 

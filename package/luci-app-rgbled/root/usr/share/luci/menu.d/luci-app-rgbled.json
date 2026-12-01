@@ -1,0 +1,11 @@
+{
+	"admin/system/rgbled": {
+		"title": "LED Colours",
+		"order": 61,
+		"action": { "type": "view", "path": "rgbled" },
+		"depends": {
+			"acl": [ "luci-app-rgbled" ],
+			"uci": { "rgbled": true }
+		}
+	}
+}

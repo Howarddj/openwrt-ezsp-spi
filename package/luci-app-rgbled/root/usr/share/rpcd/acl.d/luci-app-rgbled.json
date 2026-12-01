@@ -1,0 +1,14 @@
+{
+	"luci-app-rgbled": {
+		"description": "Grant access to the RGB LED colour palette",
+		"read": {
+			"ubus": {
+				"luci": [ "getLEDs" ]
+			},
+			"uci": [ "rgbled" ]
+		},
+		"write": {
+			"uci": [ "rgbled" ]
+		}
+	}
+}
