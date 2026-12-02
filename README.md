@@ -32,8 +32,14 @@ EZSP v8:
 Prebuilt on the [Releases](../../releases) page, built by GitHub Actions
 ([`.github/workflows/build.yml`](.github/workflows/build.yml)) from a clean
 OpenWrt tree. The stable release is marked latest; snapshot releases track
-OpenWrt `main` and are marked pre-release. To rebuild, run **Build firmware**
-from the Actions tab.
+OpenWrt `main` and are marked pre-release.
+
+The workflow runs by itself every Monday. It builds stable only when OpenWrt
+has tagged a new 25.12.x release that has no build here yet. It builds
+snapshot in the first week of each month, only if `main` has moved. To build
+now, run **Build firmware** from the Actions tab. If the device tree patch no
+longer applies to a new OpenWrt, the build stops at that step and GitHub
+emails you; nothing is published.
 
 | file | device |
 |---|---|
@@ -48,6 +54,43 @@ from the Actions tab.
 The V1 images are **untested** — built from the same tree, never run on
 hardware.
 
+## Updating
+
+On a router running one of these builds:
+
+```sh
+whw03-update -c     # check only: exit 2 if an update is available
+whw03-update        # download, verify, ask, flash keeping settings
+```
+
+It reads `/etc/whw03-release` (the repo, channel and release tag the image
+was built from), finds the newest release on the same channel, and picks the
+V1 or V2 image itself. Before flashing it checks the SHA-256 against the
+release's `sha256sums` and runs `sysupgrade -T`; a mismatch or a rejected
+image stops it with nothing flashed.
+
+| option | |
+|---|---|
+| `-y` | don't ask before flashing |
+| `-s` / `-S` | switch to the snapshot / stable channel |
+| `-n` | don't keep settings -- use when going from snapshot back to stable |
+| `-f` | reflash even if already on the newest release |
+| `-r owner/repo` | use another fork's releases |
+
+It never flashes on its own. For a weekly check that writes to the system
+log when an update is out:
+
+```sh
+echo '30 9 * * 1 whw03-update -c >/dev/null' >> /etc/crontabs/root
+/etc/init.d/cron restart
+```
+
+On a mesh, update one node at a time and wait for it to rejoin.
+
+Builds from before 2 December 2026 don't include `whw03-update`. Flash the
+next release by hand once, or install just the command from a release:
+`apk add --allow-untrusted ./whw03-update-*.apk`.
+
 ## Contents
 
 ```
@@ -55,6 +98,7 @@ package/ezsp-spi/            daemon and CLI
 package/luci-app-ezsp-spi/   LuCI pages under Services -> Zigbee
 package/rgbled/               colour LEDs for the RGB light
 package/luci-app-rgbled/     LuCI page under System -> LED Colours
+package/whw03-update/        update command for the router
 patches/openwrt-25.12/       device tree patch for 25.12 (required)
 patches/main/                device tree patch for main (required)
 .github/workflows/           firmware build and release

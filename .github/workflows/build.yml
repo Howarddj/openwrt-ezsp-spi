@@ -3,13 +3,22 @@ name: Build firmware
 # Builds Linksys WHW03 V1 and V2 images with ezsp-spi + LuCI from a clean
 # OpenWrt tree, with the device tree patch from patches/<branch>/ applied.
 #
-#   stable    the OpenWrt release tag in STABLE_REF (patches/openwrt-25.12)
-#   snapshot  OpenWrt main, kernel 6.18             (patches/main)
+#   stable    newest OpenWrt v<STABLE_SERIES>.x tag  (patches/openwrt-<series>)
+#   snapshot  OpenWrt main                          (patches/main)
 #
-# Run it from the Actions tab. With "publish" ticked, each branch's images are
-# attached to a GitHub release; otherwise they are only kept as run artifacts.
+# Runs by itself every Monday: stable is built only when OpenWrt has tagged a
+# release that has no build here yet, snapshot only in the first week of the
+# month and only if main moved. Run it from the Actions tab to build anyway.
+#
+# Every image carries /etc/whw03-release (repo, channel, tag) so whw03-update
+# on the router can tell what it is running.
+#
+# Moving to a new OpenWrt series: set STABLE_SERIES and add
+# patches/openwrt-<series>/.
 
 on:
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
     inputs:
       which:
@@ -18,19 +27,92 @@ on:
         options: [both, stable, snapshot]
         default: both
       stable_ref:
-        description: OpenWrt tag for the stable build
-        default: v25.12.6
+        description: OpenWrt tag for the stable build, or "latest"
+        default: latest
       publish:
         description: Publish GitHub releases
         type: boolean
         default: true
 
+env:
+  STABLE_SERIES: '25.12'
+
 permissions:
   contents: write
 
+concurrency:
+  group: build-firmware
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      stable: ${{ steps.plan.outputs.stable }}
+      snapshot: ${{ steps.plan.outputs.snapshot }}
+      stable_ref: ${{ steps.plan.outputs.stable_ref }}
+      date: ${{ steps.plan.outputs.date }}
+    steps:
+      - name: Decide what to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          WHICH: ${{ inputs.which }}
+          REF: ${{ inputs.stable_ref }}
+        run: |
+          set -e
+          url=https://github.com/openwrt/openwrt.git
+          series_re="^v${STABLE_SERIES//./\\.}\\.[0-9]+$"
+          latest=$(git ls-remote --tags --refs "$url" "v$STABLE_SERIES.*" \
+            | sed 's#.*refs/tags/##' | grep -E "$series_re" | sort -V | tail -1)
+          [ -n "$latest" ] || { echo "::error::no v$STABLE_SERIES.x tag found"; exit 1; }
+          echo "newest OpenWrt $STABLE_SERIES tag: $latest"
+
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[].tag_name' || true)
+          main=$(git ls-remote "$url" refs/heads/main | cut -c1-7)
+
+          if [ "$EVENT" = schedule ]; then
+            ref=$latest
+            if echo "$releases" | grep -q "^openwrt-${latest#v}-ezsp-"; then
+              stable=false
+              echo "stable: $latest already built"
+            else
+              stable=true
+              echo "stable: $latest has no release yet"
+            fi
+            if [ "$(date -u +%-d)" -gt 7 ]; then
+              snapshot=false
+              echo "snapshot: only in the first week of the month"
+            elif echo "$releases" | grep -q -- "^snapshot-.*-$main\$"; then
+              snapshot=false
+              echo "snapshot: main $main already built"
+            else
+              snapshot=true
+              echo "snapshot: main is at $main"
+            fi
+          else
+            ref=${REF:-latest}
+            [ "$ref" = latest ] && ref=$latest
+            stable=false; snapshot=false
+            case "$WHICH" in
+              both) stable=true; snapshot=true ;;
+              stable) stable=true ;;
+              snapshot) snapshot=true ;;
+            esac
+          fi
+          {
+            echo "stable=$stable"
+            echo "snapshot=$snapshot"
+            echo "stable_ref=$ref"
+            echo "date=$(date -u +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.stable == 'true' || needs.plan.outputs.snapshot == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -38,16 +120,12 @@ jobs:
       matrix:
         include:
           - name: stable
-            patches: openwrt-25.12
           - name: snapshot
-            ref: main
-            patches: main
     steps:
       - name: Skip?
         id: skip
         run: |
-          w='${{ inputs.which }}'
-          if [ "$w" != both ] && [ "$w" != '${{ matrix.name }}' ]; then
+          if [ '${{ needs.plan.outputs[matrix.name] }}' != true ]; then
             echo skip=1 >> "$GITHUB_OUTPUT"
           fi
 
@@ -78,18 +156,38 @@ jobs:
       - name: Check out OpenWrt
         if: ${{ !steps.skip.outputs.skip }}
         run: |
-          ref='${{ matrix.ref || inputs.stable_ref }}'
+          date='${{ needs.plan.outputs.date }}'
+          if [ '${{ matrix.name }}' = stable ]; then
+            ref='${{ needs.plan.outputs.stable_ref }}'
+            patches="openwrt-$STABLE_SERIES"
+          else
+            ref=main
+            patches=main
+          fi
           git clone --depth 1 -b "$ref" https://github.com/openwrt/openwrt.git openwrt
           cd openwrt
-          echo "OPENWRT_REF=$ref" >> "$GITHUB_ENV"
-          echo "OPENWRT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          sha=$(git rev-parse --short=7 HEAD)
+          if [ '${{ matrix.name }}' = stable ]; then
+            tag="openwrt-${ref#v}-ezsp-$date"
+          else
+            tag="snapshot-$date-$sha"
+          fi
+          {
+            echo "OPENWRT_REF=$ref"
+            echo "OPENWRT_SHA=$sha"
+            echo "PATCHES=$patches"
+            echo "TAG=$tag"
+          } >> "$GITHUB_ENV"
           git log -1 --format='OpenWrt %h %cd %s'
+          echo "release tag: $tag"
+          [ -d "$GITHUB_WORKSPACE/ezsp/patches/$patches" ] || {
+            echo "::error::no patches/$patches -- add one for OpenWrt $ref"; exit 1; }
 
       - name: Apply device tree patch
         if: ${{ !steps.skip.outputs.skip }}
         working-directory: openwrt
         run: |
-          for p in ../ezsp/patches/${{ matrix.patches }}/*.patch; do
+          for p in ../ezsp/patches/"$PATCHES"/*.patch; do
             echo "applying $p"
             git apply --check "$p"
             git apply "$p"
@@ -116,7 +214,18 @@ jobs:
         if: ${{ !steps.skip.outputs.skip }}
         working-directory: openwrt
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/out"
+          mkdir -p "$GITHUB_WORKSPACE/out" files/etc
+          # Lets whw03-update tell which release this image is.
+          cat > files/etc/whw03-release <<EOF
+          REPO='$GITHUB_REPOSITORY'
+          CHANNEL='${{ matrix.name }}'
+          TAG='$TAG'
+          OPENWRT='$OPENWRT_REF'
+          OPENWRT_COMMIT='$OPENWRT_SHA'
+          EZSP_COMMIT='${GITHUB_SHA::7}'
+          EOF
+          sed -i 's/^ *//' files/etc/whw03-release
+          cat files/etc/whw03-release
           # V2 first: it is the tested revision, and the V1 pass reuses the
           # toolchain, kernel and packages it leaves behind.
           for dev in linksys_whw03v2 linksys_whw03; do
@@ -139,10 +248,11 @@ jobs:
           CONFIG_PACKAGE_luci=y
           CONFIG_PACKAGE_rgbled=y
           CONFIG_PACKAGE_luci-app-rgbled=y
+          CONFIG_PACKAGE_whw03-update=y
           EOF
             sed -i 's/^ *//' .config
             make defconfig
-            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds; do
+            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds whw03-update; do
               grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::$p not selected for $dev"; exit 1; }
             done
             grep -q "^CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y" .config
@@ -160,7 +270,7 @@ jobs:
                bin/targets/ipq40xx/generic/*"$dev".manifest "$GITHUB_WORKSPACE/out/"
           done
           find bin/packages \( -name 'ezsp-spi*' -o -name 'luci-app-ezsp-spi*' \
-            -o -name 'rgbled*' -o -name 'luci-app-rgbled*' \) \
+            -o -name 'rgbled*' -o -name 'luci-app-rgbled*' -o -name 'whw03-update*' \) \
             -exec cp -t "$GITHUB_WORKSPACE/out/" {} +
           cp .config "$GITHUB_WORKSPACE/out/config-${{ matrix.name }}.txt"
 
@@ -174,7 +284,7 @@ jobs:
             done
             m=$(ls ./*"$dev".manifest)
             grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|rgbled|luci-app-rgbled|kmod-leds-uleds|kernel) ' "$m"
-            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds; do
+            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds whw03-update; do
               grep -q "^$p " "$m" || { echo "::error::$p missing from $m"; exit 1; }
             done
           done
@@ -189,28 +299,27 @@ jobs:
           path: out/*
 
       - name: Publish release
-        if: ${{ !steps.skip.outputs.skip && inputs.publish }}
+        if: ${{ !steps.skip.outputs.skip && (github.event_name == 'schedule' || inputs.publish) }}
         working-directory: out
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          date=$(date -u +%Y%m%d)
+          date='${{ needs.plan.outputs.date }}'
+          tag=$TAG
           kernel=$(sed -n 's/^kernel - \([0-9.]*\).*/\1/p' ./*linksys_whw03v2.manifest)
           ezsp=$(sed -n 's/^ezsp-spi - //p' ./*linksys_whw03v2.manifest)
           if [ '${{ matrix.name }}' = stable ]; then
-            tag="openwrt-${OPENWRT_REF#v}-ezsp-$date"
             title="OpenWrt ${OPENWRT_REF#v} + ezsp-spi $ezsp ($date)"
             flags="--latest"
           else
-            tag="snapshot-$date-$OPENWRT_SHA"
             title="OpenWrt snapshot $OPENWRT_SHA + ezsp-spi $ezsp ($date)"
             flags="--prerelease --latest=false"
           fi
           cat > ../notes.md <<EOF
           Built by GitHub Actions from OpenWrt \`$OPENWRT_REF\` (\`$OPENWRT_SHA\`),
           target \`ipq40xx/generic\`, kernel $kernel, ezsp-spi $ezsp, with
-          \`patches/${{ matrix.patches }}\` applied, from ezsp-spi commit
+          \`patches/$PATCHES\` applied, from ezsp-spi commit
           \`${GITHUB_SHA::7}\`.
 
           | file | device |
@@ -222,6 +331,9 @@ jobs:
 
           Includes rgbled: the light's stock colours (purple, yellow, white…) as
           LEDs in System > LED Configuration; palette in System > LED Colours.
+
+          To update a router already on one of these builds, run
+          \`whw03-update\` on it (\`whw03-update -c\` only checks).
 
           V1 images are **untested** on hardware. \`.manifest\` files list the
           package versions in each image; \`sha256sums\` covers every file.

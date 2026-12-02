@@ -1,0 +1,4 @@
+#!/bin/sh
+# ucode would parse options meant for the script (-c is its own "compile"),
+# so end its options before the script.
+exec /usr/bin/ucode -- /usr/share/whw03-update/whw03-update.uc "$@"
