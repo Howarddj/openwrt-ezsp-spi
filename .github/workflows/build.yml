@@ -249,10 +249,12 @@ jobs:
           CONFIG_PACKAGE_rgbled=y
           CONFIG_PACKAGE_luci-app-rgbled=y
           CONFIG_PACKAGE_whw03-update=y
+          CONFIG_PACKAGE_watchcat=y
+          CONFIG_PACKAGE_luci-app-watchcat=y
           EOF
             sed -i 's/^ *//' .config
             make defconfig
-            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds whw03-update; do
+            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds whw03-update watchcat luci-app-watchcat; do
               grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::$p not selected for $dev"; exit 1; }
             done
             grep -q "^CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y" .config
@@ -284,7 +286,7 @@ jobs:
             done
             m=$(ls ./*"$dev".manifest)
             grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|rgbled|luci-app-rgbled|kmod-leds-uleds|kernel) ' "$m"
-            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds whw03-update; do
+            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds whw03-update watchcat luci-app-watchcat; do
               grep -q "^$p " "$m" || { echo "::error::$p missing from $m"; exit 1; }
             done
           done
@@ -331,6 +333,9 @@ jobs:
 
           Includes rgbled: the light's stock colours (purple, yellow, white…) as
           LEDs in System > LED Configuration; palette in System > LED Colours.
+
+          Includes watchcat (Services > Watchcat): reboot or restart WiFi when
+          another host stops answering -- set it up on mesh nodes.
 
           To update a router already on one of these builds, run
           \`whw03-update\` on it (\`whw03-update -c\` only checks).

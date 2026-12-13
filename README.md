@@ -159,6 +159,36 @@ echo "src-link ezsp $(pwd)/../openwrt-ezsp-spi/package" >> feeds.conf.default
 
 See [docs/BUILD.md](docs/BUILD.md) for prerequisites and known build issues.
 
+## Mesh nodes
+
+**Channel.** In the UK and EU, 5 GHz channels 52-144 need radar detection
+(DFS). Every boot starts with a minute of silent listening, and a radar hit
+moves the radio to another channel -- an 802.11s mesh often does not follow,
+and the node stays cut off until rebooted. Put the mesh on a channel without
+DFS, the same on every node: **149** (to 161, 80 MHz) on the radio limited
+to 5490-5835 MHz, or **36** (to 48) on the other 5 GHz radio. 149-165 are
+indoor-only in the UK.
+
+**Watchcat** (**Services -> Watchcat**) recovers a node that loses the
+master. On each node add a rule:
+
+| setting | value |
+|---|---|
+| Mode | *Ping Reboot* |
+| Hosts To Check | the master's LAN address, e.g. `192.168.1.1` |
+| Period | `10m` -- how long without a reply before rebooting |
+| Check Interval | `60` |
+
+Its *Periodic Reboot* mode counts from boot, not the clock. For a reboot at
+a set time keep a cron job (**System -> Scheduled Tasks**), written so a
+router that comes back up within the same minute can't loop:
+
+```
+30 4 * * * sleep 70 && touch /etc/banner && reboot
+```
+The default rule (reboot after 6 h without reaching 8.8.8.8) is harmless and
+can stay on the master.
+
 ## Light colours
 
 The light on top is one RGB LED, driven by a PCA9633 that Linux exposes as
@@ -173,13 +203,22 @@ take any trigger: timer to flash, heartbeat to pulse, netdev for traffic.
 The daemon mixes whatever is lit onto the real channels.
 
 - **Palette:** **System -> LED Colours** has a colour picker per colour and
-  lets you add your own. Changes apply live, and LED settings on colours that
-  keep their name survive. The stock mixes are approximate, so tune by eye.
+  lets you add your own. Dragging a picker, or pressing **Show**, lights the
+  router with that colour for a few seconds. Changes apply live, and LED
+  settings on colours that keep their name survive.
+- **Accuracy:** colours are screen colours (what the picker shows). The
+  PCA9633 is plain PWM, where half the duty looks far brighter than half, so
+  each colour is gamma-corrected (2.2) before mixing; without this, every mix
+  comes out washed towards its weaker channels. LED dies also differ in
+  brightness: if white looks tinted, lower that channel under **Colour
+  accuracy** -- changing a value there lights the router white to check.
+  From the shell: `rgbled -p ffcc00` shows a colour, `-b 100,70,100` and
+  `-g 2.2` try a balance and gamma before saving.
 - **Mixing:** colours lit at the same time add together, so `velop:red` on
   plus `velop:blue` flashing gives red with purple flashes.
 - **Ownership:** the channels are only taken over while a colour LED is in
-  use (a trigger other than `none`). Until then OpenWrt's own boot and status
-  lights work as before. Don't also configure the raw `red/green/blue:indicator`
+  use (a trigger other than `none`), and what they had is put back when none
+  is. Until then OpenWrt's own boot and status lights work as before. Don't also configure the raw `red/green/blue:indicator`
   LEDs while a colour LED is in use -- the mix overwrites them.
 
 Stock-style examples, in System -> LED Configuration:
