@@ -5,8 +5,13 @@
 // channel, picks the sysupgrade image for this board, checks its SHA-256 and
 // sysupgrade -T, asks, and flashes it keeping settings.
 //
-// Exit status: 0 up to date / flashed / declined, 2 update available (-c),
-// 1 error.
+// For LuCI (System > Firmware Updates): -j prints the check as JSON, and
+// -d PATH only downloads and verifies, then puts the image at PATH --
+// /tmp/firmware.bin, where LuCI's own flash dialog takes over. Progress goes
+// to ${TMP}/status.json; the wrapper's --bg runs it detached.
+//
+// Exit status: 0 up to date / flashed / declined / downloaded, 2 update
+// available (-c, -j), 1 error.
 
 'use strict';
 
@@ -34,13 +39,38 @@ function usage(code) {
   -n          don't keep settings (factory reset) -- use when switching
               from snapshot to stable
   -r OWNER/REPO  release repository (default: from ${STAMP})
+  -j          check only, as JSON
+  -d PATH     download and verify only, then move the image to PATH
   -h          this help
 `);
 	exit(code);
 }
 
+let opt = { check: false, yes: false, force: false, keep: true, json: false };
+const STATUS = `${TMP}/status.json`;
+const PIDFILE = `${TMP}/pid`;
+const PART = `${TMP}/download.part`;
+
+// Progress for LuCI, written whole each time so a reader never sees half.
+function status(state, extra) {
+	let st = { state, time: time() };
+
+	for (let k, v in extra ?? {})
+		st[k] = v;
+	fs.writefile(`${STATUS}.tmp`, sprintf('%J\n', st));
+	fs.rename(`${STATUS}.tmp`, STATUS);
+}
+
 function die(msg) {
-	warn(`whw03-update: ${msg}\n`);
+	if (opt.dest) {
+		status('error', { message: msg });
+		fs.unlink(PART);
+		fs.unlink(PIDFILE);
+	}
+	if (opt.json)
+		print(sprintf('%J\n', { error: msg }));
+	else
+		warn(`whw03-update: ${msg}\n`);
 	exit(1);
 }
 
@@ -96,8 +126,6 @@ function mem_available() {
 
 /* options -------------------------------------------------------------- */
 
-let opt = { check: false, yes: false, force: false, keep: true };
-
 for (let i = 0; i < length(ARGV); i++) {
 	switch (ARGV[i]) {
 	case '-c': opt.check = true; break;
@@ -110,6 +138,13 @@ for (let i = 0; i < length(ARGV); i++) {
 		opt.repo = ARGV[++i];
 		if (!match(opt.repo ?? '', /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/))
 			usage(1);
+		break;
+	case '-j': opt.json = true; opt.check = true; break;
+	case '-d':
+		opt.dest = ARGV[++i];
+		if (!match(opt.dest ?? '', /^\/tmp\/[A-Za-z0-9_.\/-]+$/) || index(opt.dest, '..') >= 0)
+			usage(1);
+		opt.yes = true;
 		break;
 	case '-h': case '--help': usage(0);
 	default: usage(1);
@@ -130,6 +165,18 @@ let channel = opt.channel ?? stamp.CHANNEL ?? 'stable';
 let current = stamp.TAG;
 
 fs.mkdir(TMP);
+
+// One download or flash at a time.
+if (!opt.check) {
+	let other = trim(fs.readfile(PIDFILE) ?? '');
+	let self = fs.readlink('/proc/self');
+
+	if (other && other != self && fs.access(`/proc/${other}`))
+		die(`another whw03-update is running (pid ${other})`);
+	fs.writefile(PIDFILE, `${self}\n`);
+}
+if (opt.dest)
+	status('checking', { message: 'Looking for the newest release' });
 
 /* what is published ----------------------------------------------------- */
 
@@ -166,24 +213,46 @@ if (!image)
 if (!sums)
 	die(`release ${rel.tag_name} has no sha256sums`);
 
+let notes = [];
+
+if (stamp.CHANNEL && stamp.CHANNEL != channel)
+	push(notes, `Switching from ${stamp.CHANNEL} to ${channel}.` +
+	     (channel == 'stable' ? ' Settings from a snapshot may not load on stable; consider not keeping them.' : ''));
+if (series(current) && series(rel.tag_name) && series(current) != series(rel.tag_name))
+	push(notes, `OpenWrt ${series(current)} -> ${series(rel.tag_name)} is a major upgrade. Read the OpenWrt release notes first.`);
+
+if (opt.json) {
+	let update = current != rel.tag_name;
+
+	print(sprintf('%J\n', {
+		board, revision: BOARDS[board], repo, channel,
+		running: current ?? null,
+		newest: rel.tag_name,
+		published: rel.published_at,
+		url: rel.html_url,
+		image: image.name,
+		size: image.size,
+		update, notes
+	}));
+	exit(update ? 2 : 0);
+}
+
 print(`Board:    Linksys WHW03 ${BOARDS[board]}\n`);
 print(`Running:  ${current ?? 'unknown (an image built before whw03-update)'}\n`);
 print(`Newest:   ${rel.tag_name} (${channel}, ${substr(rel.published_at ?? '', 0, 10)})\n`);
 print(`          ${rel.html_url}\n`);
 
 if (current == rel.tag_name && !opt.force) {
+	if (opt.dest) {
+		status('uptodate', { tag: rel.tag_name, message: 'Already on the newest release' });
+		fs.unlink(PIDFILE);
+	}
 	print('Up to date.\n');
 	exit(0);
 }
 
-if (stamp.CHANNEL && stamp.CHANNEL != channel)
-	print(`\nNote: switching from ${stamp.CHANNEL} to ${channel}.` +
-	      (channel == 'stable' && opt.keep
-		? ' Settings from a snapshot may not load on stable; -n starts clean.'
-		: '') + '\n');
-if (series(current) && series(rel.tag_name) && series(current) != series(rel.tag_name))
-	print(`\nNote: OpenWrt ${series(current)} -> ${series(rel.tag_name)} is a major ` +
-	      'upgrade. Read the OpenWrt release notes first.\n');
+for (let n in notes)
+	print(`\nNote: ${n}` + (index(n, 'Switching') == 0 && channel == 'stable' ? ' -n starts clean.' : '') + '\n');
 
 if (opt.check) {
 	if (current != rel.tag_name)
@@ -198,14 +267,19 @@ let avail = mem_available();
 if (avail != null && avail < image.size + 32 * 1024 * 1024)
 	die(`not enough free memory to download ${image.size} bytes`);
 
-let img = `${TMP}/${image.name}`;
+let img = opt.dest ? PART : `${TMP}/${image.name}`;
 let sumfile = `${TMP}/sha256sums`;
 
 print(`\nDownloading ${image.name} (${sprintf('%.1f', image.size / 1048576)} MiB)...\n`);
+if (opt.dest)
+	status('downloading', { tag: rel.tag_name, image: image.name, total: image.size, part: PART });
 if (!fetch(image.browser_download_url, img))
 	die('download failed');
 if (!fetch(sums.browser_download_url, sumfile))
 	die('download of sha256sums failed');
+
+if (opt.dest)
+	status('verifying', { tag: rel.tag_name, image: image.name, total: image.size });
 
 let want;
 for (let line in split(fs.readfile(sumfile) ?? '', '\n')) {
@@ -224,6 +298,20 @@ if (got != want) {
 if (image.size && fs.stat(img)?.size != image.size)
 	die('downloaded size does not match the release');
 print(`SHA-256 OK (${got}).\n`);
+fs.unlink(sumfile);
+
+// LuCI mode: hand the verified image to the flash dialog and stop here.
+if (opt.dest) {
+	fs.unlink(opt.dest);
+	if (!fs.rename(img, opt.dest))
+		die(`can't move the image to ${opt.dest}`);
+	status('done', { tag: rel.tag_name, image: image.name, path: opt.dest,
+			 size: image.size, sha256: got, notes });
+	fs.unlink(PIDFILE);
+	log_syslog(`downloaded ${rel.tag_name} to ${opt.dest}`);
+	print(`Verified image at ${opt.dest}.\n`);
+	exit(0);
+}
 
 if (system(`${SYSUPGRADE} -T ${q(img)}`) != 0) {
 	fs.unlink(img);

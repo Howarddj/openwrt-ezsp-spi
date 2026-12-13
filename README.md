@@ -56,7 +56,15 @@ hardware.
 
 ## Updating
 
-On a router running one of these builds:
+On a router running one of these builds, open **System -> Firmware
+Updates**. It shows the release you're running and the newest one on GitHub
+(stable or snapshot), downloads the image for your V1 or V2 with a progress
+bar, checks it against the release's `sha256sums`, and hands it to the same
+**Flash image?** dialog as **Backup / Flash Firmware** -- the same image
+checks, *Keep settings* and other options. Nothing is flashed until you
+press *Continue*.
+
+The same over SSH:
 
 ```sh
 whw03-update -c     # check only: exit 2 if an update is available
@@ -99,6 +107,7 @@ package/luci-app-ezsp-spi/   LuCI pages under Services -> Zigbee
 package/rgbled/               colour LEDs for the RGB light
 package/luci-app-rgbled/     LuCI page under System -> LED Colours
 package/whw03-update/        update command for the router
+package/luci-app-whw03-update/  LuCI page under System -> Firmware Updates
 patches/openwrt-25.12/       device tree patch for 25.12 (required)
 patches/main/                device tree patch for main (required)
 .github/workflows/           firmware build and release

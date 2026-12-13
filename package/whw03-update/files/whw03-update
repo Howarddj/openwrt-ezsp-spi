@@ -1,4 +1,16 @@
 #!/bin/sh
 # ucode would parse options meant for the script (-c is its own "compile"),
 # so end its options before the script.
-exec /usr/bin/ucode -- /usr/share/whw03-update/whw03-update.uc "$@"
+SCRIPT=/usr/share/whw03-update/whw03-update.uc
+
+# --bg: run detached and return at once (LuCI starts downloads this way and
+# follows /tmp/whw03-update/status.json).
+if [ "$1" = --bg ]; then
+	shift
+	mkdir -p /tmp/whw03-update
+	rm -f /tmp/whw03-update/status.json
+	setsid /usr/bin/ucode -- "$SCRIPT" "$@" </dev/null >/dev/null 2>&1 &
+	exit 0
+fi
+
+exec /usr/bin/ucode -- "$SCRIPT" "$@"

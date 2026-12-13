@@ -249,12 +249,13 @@ jobs:
           CONFIG_PACKAGE_rgbled=y
           CONFIG_PACKAGE_luci-app-rgbled=y
           CONFIG_PACKAGE_whw03-update=y
+          CONFIG_PACKAGE_luci-app-whw03-update=y
           CONFIG_PACKAGE_watchcat=y
           CONFIG_PACKAGE_luci-app-watchcat=y
           EOF
             sed -i 's/^ *//' .config
             make defconfig
-            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds whw03-update watchcat luci-app-watchcat; do
+            for p in ezsp-spi luci-app-ezsp-spi kmod-spi-dev luci rgbled luci-app-rgbled kmod-leds-uleds whw03-update luci-app-whw03-update watchcat luci-app-watchcat; do
               grep -q "^CONFIG_PACKAGE_$p=y" .config || { echo "::error::$p not selected for $dev"; exit 1; }
             done
             grep -q "^CONFIG_TARGET_ipq40xx_generic_DEVICE_$dev=y" .config
@@ -272,7 +273,8 @@ jobs:
                bin/targets/ipq40xx/generic/*"$dev".manifest "$GITHUB_WORKSPACE/out/"
           done
           find bin/packages \( -name 'ezsp-spi*' -o -name 'luci-app-ezsp-spi*' \
-            -o -name 'rgbled*' -o -name 'luci-app-rgbled*' -o -name 'whw03-update*' \) \
+            -o -name 'rgbled*' -o -name 'luci-app-rgbled*' -o -name 'whw03-update*' \
+            -o -name 'luci-app-whw03-update*' \) \
             -exec cp -t "$GITHUB_WORKSPACE/out/" {} +
           cp .config "$GITHUB_WORKSPACE/out/config-${{ matrix.name }}.txt"
 
@@ -286,7 +288,7 @@ jobs:
             done
             m=$(ls ./*"$dev".manifest)
             grep -E '^(ezsp-spi|luci-app-ezsp-spi|kmod-spi-dev|rgbled|luci-app-rgbled|kmod-leds-uleds|kernel) ' "$m"
-            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds whw03-update watchcat luci-app-watchcat; do
+            for p in ezsp-spi luci-app-ezsp-spi rgbled luci-app-rgbled kmod-leds-uleds whw03-update luci-app-whw03-update watchcat luci-app-watchcat; do
               grep -q "^$p " "$m" || { echo "::error::$p missing from $m"; exit 1; }
             done
           done
@@ -337,8 +339,8 @@ jobs:
           Includes watchcat (Services > Watchcat): reboot or restart WiFi when
           another host stops answering -- set it up on mesh nodes.
 
-          To update a router already on one of these builds, run
-          \`whw03-update\` on it (\`whw03-update -c\` only checks).
+          To update a router already on one of these builds, open
+          System > Firmware Updates, or run \`whw03-update\` over SSH.
 
           V1 images are **untested** on hardware. \`.manifest\` files list the
           package versions in each image; \`sha256sums\` covers every file.

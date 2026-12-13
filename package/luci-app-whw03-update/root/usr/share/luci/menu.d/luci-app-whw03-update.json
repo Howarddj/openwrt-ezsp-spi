@@ -1,0 +1,10 @@
+{
+	"admin/system/whw03-update": {
+		"title": "Firmware Updates",
+		"order": 71,
+		"action": { "type": "view", "path": "whw03-update" },
+		"depends": {
+			"acl": [ "luci-app-whw03-update" ]
+		}
+	}
+}

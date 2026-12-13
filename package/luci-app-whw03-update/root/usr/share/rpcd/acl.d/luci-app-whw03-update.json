@@ -1,0 +1,45 @@
+{
+	"luci-app-whw03-update": {
+		"description": "Check GitHub for firmware updates and flash them",
+		"read": {
+			"file": {
+				"/usr/sbin/whw03-update -j": [ "exec" ],
+				"/usr/sbin/whw03-update -j -s": [ "exec" ],
+				"/usr/sbin/whw03-update -j -S": [ "exec" ],
+				"/tmp/whw03-update/status.json": [ "read" ],
+				"/tmp/whw03-update/download.part": [ "read" ],
+				"/proc/mounts": [ "read" ],
+				"/proc/mtd": [ "read" ]
+			},
+			"ubus": {
+				"file": [ "exec", "read", "stat" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin": [ "exec" ],
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin -f": [ "exec" ],
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin -s": [ "exec" ],
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin -s -f": [ "exec" ],
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin -S": [ "exec" ],
+				"/usr/sbin/whw03-update --bg -d /tmp/firmware.bin -S -f": [ "exec" ],
+				"/sbin/sysupgrade --test /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade -n /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade -k /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade -u /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade -u -k /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade --force /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade -n --force /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade --force -k /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade --force -u /tmp/firmware.bin": [ "exec" ],
+				"/sbin/sysupgrade --force -u -k /tmp/firmware.bin": [ "exec" ],
+				"/tmp/firmware.bin": [ "write" ]
+			},
+			"ubus": {
+				"file": [ "exec", "remove", "write" ],
+				"system": [ "validate_firmware_image" ]
+			}
+		}
+	}
+}

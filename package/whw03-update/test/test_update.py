@@ -9,7 +9,7 @@ The script runs under a host ucode (build the commit OpenWrt ships, with the
 fs and digest modules). uclient-fetch is replaced by curl and sysupgrade by a
 stub that logs its arguments.
 """
-import hashlib, http.server, json, os, shutil, subprocess, sys, threading
+import hashlib, http.server, json, os, shutil, subprocess, sys, threading, time
 
 UCODE = sys.argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -174,6 +174,100 @@ check("bad option: usage, exit 1", rc == 1 and "usage:" in out, out)
 open(f"{T}/lowmem", "w").write("MemAvailable: 1000 kB\n")
 rc2, out2, calls2 = run(["-y"], WHW03_MEMINFO=f"{T}/lowmem")
 check("low memory refused before download", rc2 == 1 and "not enough free memory" in out2 and not calls2, out2)
+
+
+# --- LuCI side: JSON check, download-only, status file, lock, --bg ---------
+
+STATUS = f"{T}/tmp/status.json"
+def st(): return json.load(open(STATUS)) if os.path.exists(STATUS) else None
+DEST = f"{T}/firmware.bin"
+for f in (DEST, STATUS, f"{T}/tmp/pid"):
+    if os.path.exists(f): os.unlink(f)
+
+stamp("openwrt-25.12.6-ezsp-20261201")
+rc, out, calls = run(["-j"])
+j = json.loads(out)
+check("-j: update available, exit 2, fields",
+      rc == 2 and j["update"] is True and j["newest"] == "openwrt-25.12.7-ezsp-20261208"
+      and j["running"] == "openwrt-25.12.6-ezsp-20261201" and j["revision"] == "V2"
+      and j["image"] == v2 and j["size"] == len(IMG["linksys_whw03v2"]) and not calls, out)
+
+stamp("openwrt-25.12.7-ezsp-20261208")
+rc, out, calls = run(["-j"])
+check("-j: up to date, exit 0", rc == 0 and json.loads(out)["update"] is False, out)
+
+state["rate_limited"] = True
+rc, out, calls = run(["-j"])
+state["rate_limited"] = False
+check("-j: error as JSON, exit 1", rc == 1 and "rate limit" in json.loads(out).get("error", ""), out)
+
+stamp(None)
+rc, out, calls = run(["-j"])
+check("-j: no stamp -> running null, update true", rc == 2 and json.loads(out)["running"] is None, out)
+
+stamp("openwrt-25.12.6-ezsp-20261201")
+rc, out, calls = run(["-d", DEST])
+s1 = st()
+check("-d: verified image at dest, status done, never runs sysupgrade",
+      rc == 0 and not calls and os.path.exists(DEST)
+      and hashlib.sha256(open(DEST, "rb").read()).hexdigest() == hashlib.sha256(IMG["linksys_whw03v2"]).hexdigest()
+      and s1 and s1["state"] == "done" and s1["path"] == DEST and len(s1["sha256"]) == 64, f"{rc}\n{out}\n{calls}\n{s1}")
+check("-d: no part file or pid left", not os.path.exists(f"{T}/tmp/download.part") and not os.path.exists(f"{T}/tmp/pid"), "")
+
+os.unlink(DEST)
+state["bad_sum"] = True
+rc, out, calls = run(["-d", DEST])
+state["bad_sum"] = False
+s1 = st()
+check("-d tampered: status error, nothing at dest", rc == 1 and s1["state"] == "error"
+      and "checksum mismatch" in s1["message"] and not os.path.exists(DEST)
+      and not os.path.exists(f"{T}/tmp/download.part"), f"{out}\n{s1}")
+
+stamp("openwrt-25.12.7-ezsp-20261208")
+rc, out, calls = run(["-d", DEST])
+check("-d when up to date: status uptodate, no download", rc == 0 and st()["state"] == "uptodate" and not os.path.exists(DEST), out)
+rc, out, calls = run(["-d", DEST, "-f"])
+check("-d -f reinstalls same release", rc == 0 and st()["state"] == "done" and os.path.exists(DEST), out)
+os.unlink(DEST)
+
+rc, out, calls = run(["-d", "/etc/config/network"])
+check("-d outside /tmp refused", rc == 1 and "usage:" in out, out)
+rc, out, calls = run(["-d", "/tmp/../etc/passwd"])
+check("-d with .. refused", rc == 1 and "usage:" in out, out)
+
+stamp("openwrt-25.12.6-ezsp-20261201")
+sleeper = subprocess.Popen(["sleep", "30"])
+open(f"{T}/tmp/pid", "w").write(f"{sleeper.pid}\n")
+rc, out, calls = run(["-d", DEST])
+check("lock: second download refused while one runs", rc == 1 and "another whw03-update is running" in out
+      and st()["state"] == "error", out)
+sleeper.kill(); sleeper.wait()
+rc, out, calls = run(["-d", DEST])
+check("lock: stale pid ignored", rc == 0 and st()["state"] == "done", out)
+os.unlink(DEST)
+
+# The --bg wrapper, pointed at the host ucode and this test's paths.
+wrapper = open(os.path.join(HERE, "..", "files", "whw03-update")).read()
+wrapper = (wrapper.replace("/usr/share/whw03-update/whw03-update.uc", SCRIPT)
+                  .replace("/usr/bin/ucode", UCODE)
+                  .replace("/tmp/whw03-update", f"{T}/tmp"))
+open(f"{T}/bin/wrapper", "w").write(wrapper); os.chmod(f"{T}/bin/wrapper", 0o755)
+open(STATUS, "w").write('{"state":"done","path":"stale"}')
+open(f"{T}/board", "w").write("linksys,whw03v2\n")
+e = dict(os.environ)
+e.update(WHW03_API=f"http://127.0.0.1:{PORT}", WHW03_FETCH=f"{T}/bin/fetch -q -T 60",
+         WHW03_RELEASE=f"{T}/stamp", WHW03_BOARD=f"{T}/board", WHW03_TMP=f"{T}/tmp",
+         WHW03_SYSUPGRADE=f"{T}/bin/sysupgrade", WHW03_MEMINFO=f"{T}/meminfo",
+         SYSUPGRADE_LOG=f"{T}/sysupgrade.log")
+t0 = time.time()
+p = subprocess.run([f"{T}/bin/wrapper", "--bg", "-d", DEST], capture_output=True, text=True, env=e, timeout=10)
+quick = time.time() - t0 < 2
+stale_gone = (st() or {}).get("path") != "stale"
+for _ in range(50):
+    if (st() or {}).get("state") in ("done", "error"): break
+    time.sleep(0.1)
+check("--bg returns at once and clears the old status", p.returncode == 0 and quick and stale_gone, p.stdout + p.stderr)
+check("--bg download finishes in the background", (st() or {}).get("state") == "done" and os.path.exists(DEST), str(st()))
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)
