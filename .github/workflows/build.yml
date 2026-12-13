@@ -85,7 +85,7 @@ jobs:
             if [ "$(date -u +%-d)" -gt 7 ]; then
               snapshot=false
               echo "snapshot: only in the first week of the month"
-            elif echo "$releases" | grep -q -- "^snapshot-.*-$main\$"; then
+            elif echo "$releases" | grep -q -- "^snapshot-[0-9]*-$main"; then
               snapshot=false
               echo "snapshot: main $main already built"
             else
@@ -168,9 +168,9 @@ jobs:
           cd openwrt
           sha=$(git rev-parse --short=7 HEAD)
           if [ '${{ matrix.name }}' = stable ]; then
-            tag="openwrt-${ref#v}-ezsp-$date"
+            tag="openwrt-${ref#v}-ezsp-$date-${GITHUB_SHA::7}"
           else
-            tag="snapshot-$date-$sha"
+            tag="snapshot-$date-$sha-${GITHUB_SHA::7}"
           fi
           {
             echo "OPENWRT_REF=$ref"
