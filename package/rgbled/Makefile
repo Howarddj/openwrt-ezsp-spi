@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=rgbled
-PKG_VERSION:=0.1
+PKG_VERSION:=0.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-2.0-only
@@ -35,7 +35,7 @@ endef
 define Build/Compile
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) $(TARGET_LDFLAGS) \
 		-Wall -Wextra -std=gnu99 \
-		-o $(PKG_BUILD_DIR)/rgbled $(PKG_BUILD_DIR)/rgbled.c
+		-o $(PKG_BUILD_DIR)/rgbled $(PKG_BUILD_DIR)/rgbled.c -lm
 endef
 
 define Package/rgbled/install
@@ -45,6 +45,8 @@ define Package/rgbled/install
 	$(INSTALL_BIN) ./files/rgbled.init $(1)/etc/init.d/rgbled
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/rgbled.config $(1)/etc/config/rgbled
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
+	$(INSTALL_BIN) ./files/rgbled.defaults $(1)/etc/uci-defaults/90-rgbled-palette-0.2
 endef
 
 $(eval $(call BuildPackage,rgbled))

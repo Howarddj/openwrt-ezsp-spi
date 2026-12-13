@@ -8,6 +8,12 @@
 			"uci": [ "rgbled" ]
 		},
 		"write": {
+			"file": {
+				"/usr/sbin/rgbled": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
+			},
 			"uci": [ "rgbled" ]
 		}
 	}

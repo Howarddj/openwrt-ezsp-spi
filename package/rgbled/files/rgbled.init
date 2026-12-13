@@ -44,13 +44,17 @@ add_colour() {
 }
 
 write_conf() {
-	local red green blue
+	local red green blue gamma br bg bb
 
 	config_load rgbled
 	config_get PREFIX main prefix velop
 	config_get red    main red   red:indicator
 	config_get green  main green green:indicator
 	config_get blue   main blue  blue:indicator
+	config_get gamma  main gamma 2.2
+	config_get br     main balance_red 100
+	config_get bg     main balance_green 100
+	config_get bb     main balance_blue 100
 
 	mkdir -p "${CONF%/*}"
 	{
@@ -58,6 +62,10 @@ write_conf() {
 		echo "channel red $(find_channel red "$red")"
 		echo "channel green $(find_channel green "$green")"
 		echo "channel blue $(find_channel blue "$blue")"
+		echo "gamma $gamma"
+		echo "balance red $br"
+		echo "balance green $bg"
+		echo "balance blue $bb"
 	} > "$CONF.tmp"
 	FIRST=
 	config_foreach add_colour colour

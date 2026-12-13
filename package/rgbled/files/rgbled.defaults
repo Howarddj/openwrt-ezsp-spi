@@ -1,0 +1,33 @@
+#!/bin/sh
+# rgbled 0.2 mixes in linear light (gamma), so the 0.1 palette -- whose mixes
+# were hand-dimmed to make up for linear PWM -- now looks wrong. Swap each
+# colour that still has its 0.1 default for the 0.2 one; leave edited ones.
+
+old_new() {
+	case "$1" in
+	purple:#a000ff) echo '#9900ff' ;;
+	yellow:#ff6000) echo '#ffcc00' ;;
+	white:#ff9080)  echo '#ffffff' ;;
+	cyan:#00a0ff)   echo '#00ffff' ;;
+	orange:#ff2000) echo '#ff6600' ;;
+	pink:#ff0040)   echo '#ff3399' ;;
+	esac
+}
+
+. /lib/functions.sh
+
+fix_colour() {
+	local name rgb new
+
+	config_get name "$1" name
+	config_get rgb "$1" rgb
+	new=$(old_new "$name:$rgb")
+	[ -n "$new" ] && uci -q set "rgbled.$1.rgb=$new"
+}
+
+[ -f /etc/config/rgbled ] || exit 0
+config_load rgbled
+config_foreach fix_colour colour
+uci -q get rgbled.main.gamma >/dev/null || uci -q set rgbled.main.gamma='2.2'
+uci -q commit rgbled
+exit 0
