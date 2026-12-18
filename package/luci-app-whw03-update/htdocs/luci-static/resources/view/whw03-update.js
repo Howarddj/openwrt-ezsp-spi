@@ -81,12 +81,10 @@ return view.extend({
 			? E('strong', {}, _('Update available'))
 			: _('Up to date'));
 
-		return E('div', {}, [
-			E('table', { 'class': 'table' }, rows),
+		return E('div', {}, [ E('table', { 'class': 'table' }, rows) ].concat(
 			(info.notes || []).map(function(n) {
-				return E('p', { 'class': 'alert-message warning' }, n);
-			})
-		]);
+				return E('p', { 'class': 'alert-message warning' }, [ n ]);
+			})));
 	},
 
 	handleCheck(ev) {
@@ -129,7 +127,14 @@ return view.extend({
 		]);
 
 		return fs.remove(FIRMWARE).catch(function() {})
-			.then(function() { return fs.exec(UPDATER, args); })
+			.then(function() {
+				// --bg returns at once; if the call still times out, the
+				// download may well be running -- let the status file say.
+				return fs.exec(UPDATER, args).catch(function(e) {
+					if (!/timed out/i.test(e.message))
+						throw e;
+				});
+			})
 			.then(L.bind(this.pollDownload, this, bar, text, Date.now()))
 			.catch(function(e) {
 				ui.showModal(_('Download failed'), [
@@ -318,11 +323,10 @@ return view.extend({
 
 		const view = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Firmware Updates')),
-			E('div', { 'class': 'cbi-map-descr' }, [
+			E('div', { 'class': 'cbi-map-descr' },
 				_('Checks %s on GitHub for a newer build of this firmware. The download is checked against the release\'s checksums, then flashed with the same dialog and options as <a href="%s">Backup / Flash Firmware</a>.')
-					.format(info.repo ? E('a', { 'href': 'https://github.com/' + info.repo + '/releases', 'target': '_blank', 'rel': 'noreferrer' }, info.repo).outerHTML : _('the release repository'),
-						L.url('admin/system/flash'))
-			]),
+					.format(info.repo ? E('a', { 'href': 'https://github.com/' + info.repo + '/releases', 'target': '_blank', 'rel': 'noreferrer' }, [ info.repo ]).outerHTML : _('the release repository'),
+						L.url('admin/system/flash'))),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title', 'for': 'whw03-channel' }, _('Channel')),

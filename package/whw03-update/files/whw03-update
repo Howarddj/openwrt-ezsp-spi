@@ -9,7 +9,13 @@ if [ "$1" = --bg ]; then
 	shift
 	mkdir -p /tmp/whw03-update
 	rm -f /tmp/whw03-update/status.json
-	setsid /usr/bin/ucode -- "$SCRIPT" "$@" </dev/null >/dev/null 2>&1 &
+	# Let go of the caller's stdout/stderr before starting anything. rpcd
+	# (LuCI's fs.exec) replies only when both pipes close, and misses a
+	# close that comes after this script has exited. A redirect on the
+	# background command itself is not enough: the shell keeps saved
+	# copies of the pipes in the child while it sets the redirect up.
+	exec </dev/null >/dev/null 2>&1
+	setsid /usr/bin/ucode -- "$SCRIPT" "$@" &
 	exit 0
 fi
 

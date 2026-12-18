@@ -5,6 +5,12 @@
 // the way rpcd does: the whole command line must be listed.
 //
 // Usage: NODE_PATH=<dir with jsdom> node page_test.js <ucode-binary>
+//
+// With RPCD_SOCK=<ubus socket> (a host-built ubusd + rpcd running) and
+// BUSYBOX=<busybox binary>, every command goes through rpcd's file.exec
+// like on the router, with the wrapper run by busybox sh; a call rpcd
+// doesn't answer within LuCI's 20 s fails like the browser's XHR does.
+// OWRUN=<wrapper> runs the host ubus CLI with its libraries.
 'use strict';
 
 const { JSDOM } = require('jsdom');
@@ -29,7 +35,12 @@ function aclNeed(pathOrCmd, perm) {
 }
 
 // Real wrapper, pointed at the host ucode and the repo's script.
+const BUSYBOX = process.env.BUSYBOX;
+if (BUSYBOX)
+	for (const a of [ 'sh', 'setsid', 'mkdir', 'rm' ])
+		try { nodefs.symlinkSync(BUSYBOX, `${W}/bin/${a}`); } catch (e) {}
 nodefs.writeFileSync(`${W}/bin/whw03-update`, nodefs.readFileSync(path.join(UPD, 'whw03-update'), 'utf8')
+	.replace(/^#!.*\n/, BUSYBOX ? `#!${W}/bin/sh\n` : '#!/bin/sh\n')
 	.replace('/usr/share/whw03-update/whw03-update.uc', path.join(UPD, 'whw03-update.uc'))
 	.replace(/\/usr\/bin\/ucode/g, UCODE), { mode: 0o755 });
 nodefs.writeFileSync(`${W}/bin/fetch`, `#!/bin/sh
@@ -51,6 +62,7 @@ function stamp(tag, channel) {
 let apiOverride = null;
 function env() {
 	return Object.assign({}, process.env, {
+		PATH: `${W}/bin:` + process.env.PATH,
 		WHW03_API: apiOverride || `http://127.0.0.1:${PORT}`, WHW03_FETCH: `${W}/bin/fetch -q -T 60`,
 		WHW03_RELEASE: `${W}/stamp`, WHW03_BOARD: `${W}/board`, WHW03_TMP: '/tmp/whw03-update',
 		WHW03_MEMINFO: `${W}/meminfo`
@@ -65,16 +77,18 @@ const document = window.document;
 global.window = window; global.document = document;
 window.requestAnimationFrame = fn => setTimeout(fn, 0);
 
+// Same rules as LuCI's dom.append: in an array, anything that is not an
+// element (strings, nested arrays) becomes text; a lone string is HTML.
+function isElem(x) { return x != null && typeof x === 'object' && x.nodeType != null; }
 function append(node, c) {
-	if (c == null || c === '') return;
-	if (Array.isArray(c)) return c.forEach(x => append(node, x));
-	if (typeof c === 'string' || typeof c === 'number') {
-		const s = String(c);
-		if (/<[a-z]/i.test(s)) node.insertAdjacentHTML('beforeend', s);
-		else node.appendChild(document.createTextNode(s));
-		return;
+	if (Array.isArray(c)) {
+		for (const x of c)
+			if (isElem(x)) node.appendChild(x);
+			else if (x != null) node.appendChild(document.createTextNode(`${x}`));
 	}
-	node.appendChild(c);
+	else if (typeof c === 'function') append(node, c(node));
+	else if (isElem(c)) node.appendChild(c);
+	else if (c != null) node.innerHTML = `${c}`;
 }
 function E(tag, attrs, children) {
 	const n = document.createElement(tag);
@@ -123,6 +137,18 @@ const lfs = {
 		const line = [cmd].concat(args || []).join(' ');
 		aclNeed(line, 'exec');
 		execLog.push(line);
+		if (cmd === '/usr/sbin/whw03-update' && process.env.RPCD_SOCK) {
+			const e = env(), keep = {};
+			for (const k of Object.keys(e)) if (/^(WHW03_|PATH$)/.test(k)) keep[k] = e[k];
+			const req = JSON.stringify({ command: `${W}/bin/whw03-update`, params: args, env: keep });
+			return new Promise((resolve, reject) => {
+				cp.execFile(process.env.OWRUN, [ '/opt/ow/bin/ubus', '-s', process.env.RPCD_SOCK, '-t', '20', 'call', 'file', 'exec', req ],
+					{ encoding: 'utf8', timeout: 25000 }, (err, stdout, stderr) => {
+						if (err) return reject(new Error(/timed out/i.test(stderr + err.message) ? 'XHR request timed out' : stderr || err.message));
+						resolve(JSON.parse(stdout));
+					});
+			});
+		}
 		if (cmd === '/usr/sbin/whw03-update') {
 			const r = cp.spawnSync(`${W}/bin/whw03-update`, args, { env: env(), encoding: 'utf8', timeout: 30000 });
 			return Promise.resolve({ code: r.status, stdout: r.stdout, stderr: r.stderr });
@@ -200,6 +226,9 @@ const V2 = Buffer.from('V2-IMAGE'.repeat(200000));
 	let v = await openPage();
 	const info = document.getElementById('whw03-info').textContent;
 	check('A: shows running and newest', info.includes('openwrt-25.12.6-ezsp-20261201') && info.includes('openwrt-25.12.7-ezsp-20261214') && info.includes('Update available'), info);
+	const descr = document.querySelector('.cbi-map-descr');
+	check('A: description links render as links, not text', descr.querySelector('a[href="/cgi-bin/luci/admin/system/flash"]') != null
+		&& !descr.textContent.includes('<a'), descr.innerHTML);
 	check('A: primary button says Download update', document.getElementById('whw03-download').textContent === 'Download update' && !document.getElementById('whw03-download').disabled);
 	button('Download update').click();
 	let seen = await waitModal(['Flash image?', 'Download failed']);
@@ -244,6 +273,9 @@ const V2 = Buffer.from('V2-IMAGE'.repeat(200000));
 	const sel = document.getElementById('whw03-channel');
 	sel.value = 'snapshot'; sel.dispatchEvent(new window.Event('change')); await sleep(300);
 	check('E: snapshot check uses -j -s', execLog.includes('/usr/sbin/whw03-update -j -s'));
+	const notesP = document.querySelectorAll('#whw03-info p.alert-message');
+	check('E: notes render as messages', notesP.length === 1 && notesP[0].textContent.startsWith('Switching from stable to snapshot')
+		&& !document.getElementById('whw03-info').textContent.includes('[object'), document.getElementById('whw03-info').innerHTML);
 	check('E: shows the snapshot release', document.getElementById('whw03-info').textContent.includes('snapshot-20261214-abcdef1'), document.getElementById('whw03-info').textContent);
 	button('Download update').click();
 	await waitModal(['Flash image?', 'Download failed']);
