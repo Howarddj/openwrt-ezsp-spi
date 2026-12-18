@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jackie Han <jackie.han@gmail.com>
+Date: Sat, 24 Oct 2026 15:45:33 +0800
+Subject: [PATCH] ipq40xx: whw03v2: fix PHY reset GPIO description
+
+The &mdio node uses "phy-reset-gpios", a property that no driver used on
+ipq4019 reads in v6.12 or v6.18 (not mdio-ipq4019, ipqess,
+qca8k-ipq4019 or the MDIO core). GPIO19 stayed configured as an input
+(observed on 6.12.112), so the QCA8072 PHYs were never hardware-reset by
+the kernel and depended on whatever the bootloader did.
+
+When the PHYs are in a bad state, PSGMII calibration fails with
+"PSGMII work is unstable !!! Repeated recalibration attempts did not
+help(0x3) !" after about 107 seconds, and the wired network stays down
+(WiFi still works) until the board is power cycled. This was reproduced
+every time with luci-app-advanced-reboot "Reboot to current partition",
+while a plain "reboot" was not affected.
+See also issues #18940, #16361 and #15428 for the same symptom.
+
+Use the generic "reset-gpios" property with reset-delay-us and
+reset-post-delay-us on the &mdio node, with the same values as the
+Linksys MR9000, so the MDIO core resets the PHYs before scanning. With
+the change GPIO19 is driven as an output.
+
+Tested on Linksys WHW03 V2 with reset-delay-us = <2000> and
+reset-post-delay-us = <5000>, bootloader environment untouched:
+- 6.12.112: 22 reboots, 10 advanced-reboot reboots and 10 cold boots
+- 6.18.55: 10 reboots, 6 advanced-reboot reboots and 6 cold boots
+No PSGMII calibration failure or loss of wired network was seen.
+
+Link: https://github.com/openwrt/openwrt/issues/18940
+Signed-off-by: Jackie Han <jackie.han@gmail.com>
+Link: https://github.com/openwrt/openwrt/pull/26094
+Signed-off-by: Jonas Jelonek <jonas@jonasjelonek.de>
+(cherry picked from commit 25a9767749316d2b037d950b4675a0cc969cd558)
+Signed-off-by: Jackie Han <jackie.han@gmail.com>
+Link: https://github.com/openwrt/openwrt/pull/26445
+Signed-off-by: Robert Marko <robimarko@gmail.com>
+---
+ .../arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts          | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts
+index 7f5e6fd0..9865917e 100644
+--- a/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts
++++ b/target/linux/ipq40xx/files-6.12/arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts
+@@ -50,8 +50,9 @@
+ 	status = "okay";
+ 	pinctrl-0 = <&mdio_pins>;
+ 	pinctrl-names = "default";
+-
+-	phy-reset-gpios = <&tlmm 19 GPIO_ACTIVE_LOW>;
++	reset-gpios = <&tlmm 19 GPIO_ACTIVE_LOW>;
++	reset-delay-us = <2000>;
++	reset-post-delay-us = <5000>;
+ };
+ 
+ &ethphy3 {

@@ -183,14 +183,23 @@ jobs:
           [ -d "$GITHUB_WORKSPACE/ezsp/patches/$patches" ] || {
             echo "::error::no patches/$patches -- add one for OpenWrt $ref"; exit 1; }
 
-      - name: Apply device tree patch
+      - name: Apply patches
         if: ${{ !steps.skip.outputs.skip }}
         working-directory: openwrt
         run: |
+          # Backports of upstream fixes are skipped once OpenWrt has them, so
+          # a new release that includes a fix doesn't fail the build.
           for p in ../ezsp/patches/"$PATCHES"/*.patch; do
-            echo "applying $p"
-            git apply --check "$p"
-            git apply "$p"
+            if git apply --check "$p" 2>/dev/null; then
+              git apply "$p"
+              echo "applied $p"
+            elif git apply --check -R "$p" 2>/dev/null; then
+              echo "::notice::already in OpenWrt $OPENWRT_REF, skipped $(basename "$p")"
+            else
+              echo "::error::$(basename "$p") does not apply to OpenWrt $OPENWRT_REF"
+              git apply --check "$p"
+              exit 1
+            fi
           done
           git status --short
 

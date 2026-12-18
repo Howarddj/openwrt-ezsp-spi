@@ -139,6 +139,13 @@ comes from OpenWrt commit `a1ee4ad39`, which was tested on a V1 and is only in
 `main`. The 25.12 patch backports its pinmux, and the `main` patch drops the
 `cs-gpios` it adds.
 
+`patches/openwrt-25.12/` also carries two upstream fixes for WHW03 V2 warm
+reboots that landed on the 25.12 branch after v25.12.6 (PR #26445): after a
+`reboot` -- a scheduled one, watchcat's, or LuCI's -- the router could crash
+on the way up, or come up with the wired ports (and so the internet) dead
+until it was power cycled. The build skips them once an OpenWrt release
+includes them; `main` already does.
+
 Use the patch for your branch: `openwrt-25.12` (25.12.x tags and the branch)
 or `main`. The DTS files moved to `target/linux/ipq40xx/dts/` on `main`.
 

@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jackie Han <jackie.han@gmail.com>
+Date: Sat, 24 Oct 2026 15:45:33 +0800
+Subject: [PATCH] ipq40xx: revert qcom_scm SDI/download mode probe change
+
+Commit 79cb2cb8d89b ("firmware: qcom: scm: Disable SDI and write no dump
+to dump mode"), first released in v6.12, makes qcom_scm_probe() always
+call qcom_scm_set_download_mode() and call qcom_scm_disable_sdi() whenever
+download mode is disabled, regardless of "qcom,sdi-enabled" in the DT.
+
+On ipq40xx this makes warm resets unreliable. On Linksys WHW03 V2 over
+UART, with this patch not applied, 7 of 9 warm-reset boots failed: 5
+with kernel crashes a few seconds after boot (list corruption, NULL
+pointer dereference, consistent with memory corruption) and 2 with a
+hang at or shortly after "Starting kernel ...".
+
+Like 910-Revert-firmware-qcom_scm-Clear-download-bit-during-r.patch,
+which handled the same kind of breakage after 5.15.111, carry a revert
+for ipq40xx only. The exact reason these calls break warm reset on
+ipq40xx is not known.
+
+Tested on Linksys WHW03 V2 with this change and the whw03v2 PHY reset
+fix applied:
+- 6.12.112: 22 reboots, 10 advanced-reboot reboots and 10 cold boots
+- 6.18.55: 10 reboots, 6 advanced-reboot reboots and 6 cold boots
+All completed without failure.
+
+Link: https://github.com/openwrt/openwrt/issues/22807
+Signed-off-by: Jackie Han <jackie.han@gmail.com>
+Link: https://github.com/openwrt/openwrt/pull/26094
+Signed-off-by: Jonas Jelonek <jonas@jonasjelonek.de>
+(cherry picked from commit 9c657433066aa5075d5e62060dacd4a24b947abb)
+Signed-off-by: Jackie Han <jackie.han@gmail.com>
+Link: https://github.com/openwrt/openwrt/pull/26445
+Signed-off-by: Robert Marko <robimarko@gmail.com>
+---
+ ...Revert-firmware-qcom_scm-Disable-SDI.patch | 43 +++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+ create mode 100644 target/linux/ipq40xx/patches-6.12/911-Revert-firmware-qcom_scm-Disable-SDI.patch
+
+diff --git a/target/linux/ipq40xx/patches-6.12/911-Revert-firmware-qcom_scm-Disable-SDI.patch b/target/linux/ipq40xx/patches-6.12/911-Revert-firmware-qcom_scm-Disable-SDI.patch
+new file mode 100644
+index 00000000..d445cf89
+--- /dev/null
++++ b/target/linux/ipq40xx/patches-6.12/911-Revert-firmware-qcom_scm-Disable-SDI.patch
+@@ -0,0 +1,43 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Jackie Han <jackie.han@gmail.com>
++Date: Thu, 22 Oct 2026 00:00:00 +0800
++Subject: [PATCH] Revert "firmware: qcom: scm: Disable SDI and write no dump to dump mode"
++
++Commit 79cb2cb8d89b ("firmware: qcom: scm: Disable SDI and write no dump
++to dump mode") made qcom_scm_probe() always call
++qcom_scm_set_download_mode() and call qcom_scm_disable_sdi() whenever
++download mode is disabled, regardless of the "qcom,sdi-enabled" DT
++property.
++
++On ipq40xx (legacy SMC convention) this makes warm resets unreliable:
++the board either crashes a few seconds after boot or hangs at
++"Starting kernel". Only set the download mode when it is requested and
++only disable SDI when the DT says it is enabled by default, as before
++79cb2cb8d89b.
++
++The reason why these calls break warm reset on ipq40xx is not known.
++This is an OpenWrt-local workaround for ipq40xx and not meant for
++mainline in this form.
++
++Fixes: 79cb2cb8d89b ("firmware: qcom: scm: Disable SDI and write no dump to dump mode")
++Link: https://github.com/openwrt/openwrt/issues/22807
++Signed-off-by: Jackie Han <jackie.han@gmail.com>
++---
++--- a/drivers/firmware/qcom/qcom_scm.c
+++++ b/drivers/firmware/qcom/qcom_scm.c
++@@ -2122,12 +2122,13 @@ static int qcom_scm_probe(struct platfor
++ 	 * will cause the boot stages to enter download mode, unless
++ 	 * disabled below by a clean shutdown/reboot.
++ 	 */
++-	qcom_scm_set_download_mode(download_mode);
+++	if (download_mode)
+++		qcom_scm_set_download_mode(download_mode);
++ 
++ 	/*
++ 	 * Disable SDI if indicated by DT that it is enabled by default.
++ 	 */
++-	if (of_property_read_bool(pdev->dev.of_node, "qcom,sdi-enabled") || !download_mode)
+++	if (of_property_read_bool(pdev->dev.of_node, "qcom,sdi-enabled"))
++ 		qcom_scm_disable_sdi();
++ 
++ 	ret = of_reserved_mem_device_init(__scm->dev);
